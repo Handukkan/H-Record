@@ -47,9 +47,12 @@ class MainActivity : AppCompatActivity() {
     private var resIndex = 0
     private var fpsIndex = 0
 
+    private var rootGranted = false
+    private var rootChecking = false
+
     private val pollTask = object : Runnable {
         override fun run() {
-            refreshStatus()
+            if (rootGranted) refreshStatus() else checkRoot()
             ui.postDelayed(this, 1500)
         }
     }
@@ -121,104 +124,3 @@ class MainActivity : AppCompatActivity() {
         bitrateSlider.value = bitrate
         gainSlider.value = gain
         delayInput.setText(delay.toString())
-        updateBitrateLabel(bitrate)
-        updateGainLabel(gain)
-    }
-
-    private fun readConfig(): RecorderConfig {
-        val res = resolutions[resIndex]
-        val delay = (delayInput.text?.toString()?.trim()?.toIntOrNull() ?: 15).coerceIn(-500, 500)
-        return RecorderConfig(
-            width = res.width,
-            height = res.height,
-            fps = fpsOptions[fpsIndex],
-            bitrateKbps = bitrateSlider.value.toInt() * 1000,
-            gainDb = gainSlider.value,
-            delayMs = delay,
-            outputDir = RecorderConfig.DEFAULT_OUTPUT_DIR
-        )
-    }
-
-    private fun savePrefs(config: RecorderConfig) {
-        prefs.edit()
-            .putInt("resIndex", resIndex)
-            .putInt("fpsIndex", fpsIndex)
-            .putFloat("bitrateMbps", config.bitrateKbps / 1000f)
-            .putFloat("gainDb", config.gainDb)
-            .putInt("delayMs", config.delayMs)
-            .apply()
-        delayInput.setText(config.delayMs.toString())
-    }
-
-    private fun onStartClicked() {
-        val config = readConfig()
-        savePrefs(config)
-        val apkPath = applicationInfo.sourceDir
-        setButtonsEnabled(false)
-        statusTitle.text = "Starting daemon…"
-        io.execute {
-            val error = if (!RootShell.isRootAvailable()) {
-                "Root access was not granted. Allow H-Record in Magisk / KernelSU and try again."
-            } else {
-                DaemonController.start(apkPath, config)
-            }
-            ui.post {
-                if (error != null) showError(error)
-                refreshStatus()
-            }
-        }
-    }
-
-    private fun onStopClicked() {
-        setButtonsEnabled(false)
-        statusTitle.text = "Stopping daemon…"
-        io.execute {
-            DaemonController.stop()
-            ui.post { refreshStatus() }
-        }
-    }
-
-    private fun refreshStatus() {
-        io.execute {
-            val result = DaemonController.queryStatus()
-            ui.post { render(result) }
-        }
-    }
-
-    private fun render(result: RootShell.Result) {
-        val lines = result.out.lines()
-        when (lines.firstOrNull()) {
-            "RUNNING" -> {
-                statusTitle.text = "Daemon running"
-                statusDetail.text = lines.drop(1).joinToString("\n").ifBlank { "Starting…" }
-                startButton.isEnabled = false
-                stopButton.isEnabled = true
-            }
-            "STOPPED" -> {
-                statusTitle.text = "Daemon stopped"
-                statusDetail.text = "Ready. Adjust settings and tap Start."
-                startButton.isEnabled = true
-                stopButton.isEnabled = false
-            }
-            else -> {
-                statusTitle.text = "Root unavailable"
-                statusDetail.text = "Grant root access to H-Record, then reopen the app."
-                startButton.isEnabled = true
-                stopButton.isEnabled = false
-            }
-        }
-    }
-
-    private fun setButtonsEnabled(enabled: Boolean) {
-        startButton.isEnabled = enabled
-        stopButton.isEnabled = enabled
-    }
-
-    private fun showError(message: String) {
-        MaterialAlertDialogBuilder(this)
-            .setTitle("H-Record")
-            .setMessage(message)
-            .setPositiveButton("OK", null)
-            .show()
-    }
-}
