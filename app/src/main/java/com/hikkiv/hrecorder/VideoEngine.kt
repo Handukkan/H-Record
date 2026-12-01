@@ -65,8 +65,12 @@ class VideoEngine(
         val state = SurfaceControlApi.readDisplayState()
         var w = config.width
         var h = config.height
-        // Landscape at start (e.g. a landscape game): swap so the video is landscape too.
-        if (state.width > state.height && w < h) {
+        val wantLandscape = when (config.orientation) {
+            1 -> false
+            2 -> true
+            else -> state.width > state.height
+        }
+        if (wantLandscape != (w > h)) {
             val t = w; w = h; h = t
         }
         outWidth = w
