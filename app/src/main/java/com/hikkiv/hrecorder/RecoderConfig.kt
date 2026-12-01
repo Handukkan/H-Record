@@ -9,7 +9,8 @@ data class RecorderConfig(
     val bitrateKbps: Int,
     val gainDb: Float,
     val delayMs: Int,
-    val outputDir: String
+    val outputDir: String,
+    val orientation: Int = 0
 ) {
     fun toArgs(): List<String> = listOf(
         width.toString(),
@@ -18,13 +19,19 @@ data class RecorderConfig(
         bitrateKbps.toString(),
         gainDb.toString(),
         delayMs.toString(),
-        outputDir
+        outputDir,
+        orientation.toString()
     )
 
     fun describe(): String = String.format(
         Locale.US,
-        "%dx%d @ %dfps | %.1f Mbps | gain %.1f dB | delay %+d ms",
-        width, height, fps, bitrateKbps / 1000f, gainDb, delayMs
+        "%dx%d @ %dfps | %.1f Mbps | gain %.1f dB | delay %+d ms | rotation %s",
+        width, height, fps, bitrateKbps / 1000f, gainDb, delayMs,
+        when (orientation) {
+            1 -> "portrait"
+            2 -> "landscape"
+            else -> "auto"
+        }
     )
 
     companion object {
@@ -35,9 +42,10 @@ data class RecorderConfig(
             height = 1632,
             fps = 60,
             bitrateKbps = 16000,
-            gainDb = -6f,
+            gainDb = 0f,
             delayMs = 15,
-            outputDir = DEFAULT_OUTPUT_DIR
+            outputDir = DEFAULT_OUTPUT_DIR,
+            orientation = 0
         )
 
         fun fromArgs(a: Array<String>): RecorderConfig {
@@ -49,7 +57,8 @@ data class RecorderConfig(
                 bitrateKbps = a[3].toIntOrNull() ?: DEFAULT.bitrateKbps,
                 gainDb = a[4].toFloatOrNull() ?: DEFAULT.gainDb,
                 delayMs = a[5].toIntOrNull() ?: DEFAULT.delayMs,
-                outputDir = a[6]
+                outputDir = a[6],
+                orientation = a.getOrNull(7)?.toIntOrNull() ?: 0
             )
         }
     }
