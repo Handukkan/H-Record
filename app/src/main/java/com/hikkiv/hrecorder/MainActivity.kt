@@ -1,9 +1,12 @@
 package com.hikkiv.hrecorder
 
-import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.widget.CompoundButton
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
@@ -18,27 +21,25 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
 
-    private val resLabels = listOf("720 x 1632 (native, 16-aligned)", "576 x 1312", "480 x 1088")
-    private val resW = listOf(720, 576, 480)
-    private val resH = listOf(1632, 1312, 1088)
-    private val fpsOptions = listOf(60, 30)
-
     private val io = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private val polling = AtomicBoolean(false)
     private var busy = false
     private var resIndex = 0
     private var fpsIndex = 0
+    private var orientIndex = 0
 
     private lateinit var statusTitle: TextView
     private lateinit var statusDetail: TextView
     private lateinit var resolutionInput: MaterialAutoCompleteTextView
     private lateinit var fpsInput: MaterialAutoCompleteTextView
+    private lateinit var orientationInput: MaterialAutoCompleteTextView
     private lateinit var bitrateSlider: Slider
     private lateinit var bitrateLabel: TextView
     private lateinit var gainSlider: Slider
     private lateinit var gainLabel: TextView
     private lateinit var delayInput: TextInputEditText
+    private lateinit var controlsSwitch: CompoundButton
     private lateinit var startButton: MaterialButton
     private lateinit var stopButton: MaterialButton
 
@@ -58,33 +59,47 @@ class MainActivity : AppCompatActivity() {
         statusDetail = findViewById(R.id.statusDetail)
         resolutionInput = findViewById(R.id.resolutionInput)
         fpsInput = findViewById(R.id.fpsInput)
+        orientationInput = findViewById(R.id.orientationInput)
         bitrateSlider = findViewById(R.id.bitrateSlider)
         bitrateLabel = findViewById(R.id.bitrateLabel)
         gainSlider = findViewById(R.id.gainSlider)
         gainLabel = findViewById(R.id.gainLabel)
         delayInput = findViewById(R.id.delayInput)
+        controlsSwitch = findViewById(R.id.controlsSwitch)
         startButton = findViewById(R.id.startButton)
         stopButton = findViewById(R.id.stopButton)
 
-        resolutionInput.setSimpleItems(resLabels.toTypedArray())
-        fpsInput.setSimpleItems(fpsOptions.map { "$it fps" }.toTypedArray())
+        resolutionInput.setSimpleItems(Prefs.resLabels.toTypedArray())
+        fpsInput.setSimpleItems(Prefs.fpsOptions.map { "$it fps" }.toTypedArray())
+        orientationInput.setSimpleItems(Prefs.orientationLabels.toTypedArray())
         resolutionInput.setOnItemClickListener { _, _, p, _ -> resIndex = p }
         fpsInput.setOnItemClickListener { _, _, p, _ -> fpsIndex = p }
+        orientationInput.setOnItemClickListener { _, _, p, _ -> orientIndex = p }
         bitrateSlider.addOnChangeListener { _, v, _ -> showBitrate(v) }
         gainSlider.addOnChangeListener { _, v, _ -> showGain(v) }
 
-        val prefs = getSharedPreferences("hrecord", Context.MODE_PRIVATE)
-        resIndex = prefs.getInt("resIndex", 0).coerceIn(0, resLabels.size - 1)
-        fpsIndex = prefs.getInt("fpsIndex", 0).coerceIn(0, fpsOptions.size - 1)
+        val prefs = Prefs.of(this)
+        resIndex = prefs.getInt("resIndex", 0).coerceIn(0, Prefs.resLabels.size - 1)
+        fpsIndex = prefs.getInt("fpsIndex", 0).coerceIn(0, Prefs.fpsOptions.size - 1)
+        orientIndex = prefs.getInt("orientation", 0).coerceIn(0, Prefs.orientationLabels.size - 1)
         val bitrate = prefs.getFloat("bitrateMbps", 16f).coerceIn(2f, 40f)
-        val gain = prefs.getFloat("gainDb", -6f).coerceIn(-30f, 6f)
-        resolutionInput.setText(resLabels[resIndex], false)
-        fpsInput.setText("${fpsOptions[fpsIndex]} fps", false)
+        val gain = prefs.getFloat("gainDb", 0f).coerceIn(-30f, 6f)
+        resolutionInput.setText(Prefs.resLabels[resIndex], false)
+        fpsInput.setText("${Prefs.fpsOptions[fpsIndex]} fps", false)
+        orientationInput.setText(Prefs.orientationLabels[orientIndex], false)
         bitrateSlider.value = bitrate
         gainSlider.value = gain
         delayInput.setText(prefs.getInt("delayMs", 15).toString())
         showBitrate(bitrate)
         showGain(gain)
+
+        controlsSwitch.isChecked = prefs.getBoolean("controls", true)
+        controlsSwitch.setOnCheckedChangeListener { _, on ->
+            Prefs.of(this).edit().putBoolean("controls", on).apply()
+            if (on) ControlService.start(this) else ControlService.stop(this)
+        }
+        if (controlsSwitch.isChecked) ControlService.start(this)
+        askNotificationPermission()
 
         startButton.setOnClickListener { startRecording() }
         stopButton.setOnClickListener { stopRecording() }
@@ -98,11 +113,21 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         ui.removeCallbacks(pollTask)
+        persist(readConfig())
     }
 
     override fun onDestroy() {
         super.onDestroy()
         io.shutdown()
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10)
+        }
     }
 
     private fun showBitrate(v: Float) {
@@ -116,30 +141,33 @@ class MainActivity : AppCompatActivity() {
     private fun readConfig(): RecorderConfig {
         val delay = (delayInput.text?.toString()?.trim()?.toIntOrNull() ?: 15).coerceIn(-500, 500)
         return RecorderConfig(
-            width = resW[resIndex],
-            height = resH[resIndex],
-            fps = fpsOptions[fpsIndex],
+            width = Prefs.resW[resIndex],
+            height = Prefs.resH[resIndex],
+            fps = Prefs.fpsOptions[fpsIndex],
             bitrateKbps = bitrateSlider.value.toInt() * 1000,
             gainDb = gainSlider.value,
             delayMs = delay,
-            outputDir = RecorderConfig.DEFAULT_OUTPUT_DIR
+            outputDir = RecorderConfig.DEFAULT_OUTPUT_DIR,
+            orientation = orientIndex
         )
     }
 
-    private fun savePrefs(c: RecorderConfig) {
-        getSharedPreferences("hrecord", Context.MODE_PRIVATE).edit()
+    /** Saves settings so the notification's Record button uses the same values. */
+    private fun persist(c: RecorderConfig) {
+        Prefs.of(this).edit()
             .putInt("resIndex", resIndex)
             .putInt("fpsIndex", fpsIndex)
+            .putInt("orientation", orientIndex)
             .putFloat("bitrateMbps", c.bitrateKbps / 1000f)
             .putFloat("gainDb", c.gainDb)
             .putInt("delayMs", c.delayMs)
             .apply()
-        delayInput.setText(c.delayMs.toString())
     }
 
     private fun startRecording() {
         val config = readConfig()
-        savePrefs(config)
+        persist(config)
+        delayInput.setText(config.delayMs.toString())
         val apkPath = applicationInfo.sourceDir
         busy = true
         startButton.isEnabled = false
