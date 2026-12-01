@@ -112,7 +112,7 @@ Recordings are saved to:
 
 - **Video:** the display is mirrored through a virtual `SurfaceControl` display into a texture. A loop ticking every `1/fps` seconds draws one frame per tick and stamps it with an exact presentation time. If the loop ever falls behind, it skips forward on the time grid instead of bursting frames.
 - **Audio:** `REMOTE_SUBMIX` is read as float PCM and encoded to AAC. Each sample's timestamp is derived from the video clock plus your offset.
-- **Monitor:** the same raw samples are also written, without blocking, to an `AudioTrack` pinned to a physical output device. It never routes into the submix, which would create an echo loop. If it ever does, the monitor shuts itself off.
+- **Monitor:** the same raw samples are handed to a separate thread and played through an `AudioTrack` pinned to a physical output device. The monitor stays silent until it proves it is not feeding the submix, which would create an echo loop. It checks the reported route, then plays a brief, quiet 17.5 kHz probe tone and listens for it in the capture. These checks take about 3 seconds after recording starts and repeat when you plug or unplug headphones.
 - **Daemon:** the recorder runs as a separate root process, so recording continues independently of the app UI. Logs are written to `/data/local/tmp/hrecord/daemon.log`.
 
 ## Tuning
@@ -141,7 +141,7 @@ The audio path and video path have different latencies, and games vary. To calib
 | Daemon fails to start | Open `/data/local/tmp/hrecord/daemon.log` and `daemon.out` |
 | File has no audio | Look for `audio unavailable` or `audio watchdog` in `daemon.log` |
 | Speaker silent while recording | Make sure **Live monitor** is on. Check `daemon.log` for lines starting with `monitor:` |
-| Echo or doubled audio | The monitor is routing into the submix. It should shut itself off, and the log will say so |
+| Monitor stays off | Check `daemon.log` for `monitor:` lines. `LOOP DETECTED` or `routed into REMOTE_SUBMIX` means your device sends the monitor into the recording, so it is disabled to keep the file clean |
 | Audio out of sync | See [Audio arrives too early or too late](#audio-arrives-too-early-or-too-late) |
 
 ## Building
