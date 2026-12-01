@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "RootScreenRecorder"
+rootProject.name = "H-Record"
 include(":app")
