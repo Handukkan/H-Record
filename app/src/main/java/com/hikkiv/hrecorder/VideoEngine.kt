@@ -53,6 +53,8 @@ class VideoEngine(
     val framesSlipped = AtomicLong(0)
     val framesEncoded = AtomicLong(0)
 
+    @Volatile var startNanoTime = 0L
+
     var outWidth = 0
         private set
     var outHeight = 0
@@ -293,6 +295,7 @@ class VideoEngine(
             var hasFrame = false
             var n = 0L
             val startNs = System.nanoTime()
+            startNanoTime = startNs
 
             while (running) {
                 val ptsNs = n * 1_000_000_000L / fps
