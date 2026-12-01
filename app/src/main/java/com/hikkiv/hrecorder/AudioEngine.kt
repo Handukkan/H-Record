@@ -196,11 +196,8 @@ class AudioEngine(
                     for (i in 0 until n) floats[i] = shorts[i] / 32768f
                 }
 
-                // Live monitor gets the raw samples (before the recording gain) and never blocks.
-                monitor?.let {
-                    it.write(floats, n)
-                    it.maintain()
-                }
+                // Live monitor gets the raw samples (before the recording gain). feed() never blocks.
+                monitor?.feed(floats, n)
 
                 if (first) {
                     first = false
