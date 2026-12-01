@@ -86,8 +86,8 @@ class MainActivity : AppCompatActivity() {
         showBitrate(bitrate)
         showGain(gain)
 
-        startButton.setOnClickListener { onStart() }
-        stopButton.setOnClickListener { onStop() }
+        startButton.setOnClickListener { startRecording() }
+        stopButton.setOnClickListener { stopRecording() }
     }
 
     override fun onResume() {
@@ -137,7 +137,7 @@ class MainActivity : AppCompatActivity() {
         delayInput.setText(c.delayMs.toString())
     }
 
-    private fun onStart() {
+    private fun startRecording() {
         val config = readConfig()
         savePrefs(config)
         val apkPath = applicationInfo.sourceDir
@@ -159,7 +159,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun onStop() {
+    private fun stopRecording() {
         busy = true
         startButton.isEnabled = false
         stopButton.isEnabled = false
