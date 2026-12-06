@@ -87,8 +87,8 @@ Recordings are saved to:
 
 | Setting | Range | Default | Notes |
 |---|---|---|---|
-| Resolution | 720×1632, 576×1312, 480×1088 | 720×1632 | Lower values reduce GPU load while gaming |
-| Frame rate | 60 or 30 fps | 60 | Pick one that divides your display refresh rate |
+| Resolution | 720×1632, 576×1312, 480×1088, Custom | 720×1632 | Lower values reduce GPU load while gaming |
+| Frame rate | 60 fps, 30 fps, Custom | 60 | Pick one that divides your display refresh rate |
 | Rotation | Auto, Portrait, Landscape | Auto | Fixed when recording starts |
 | Bitrate | 2 to 40 Mbps (CBR) | 16 Mbps | |
 | Recording gain | -30 to +6 dB | 0 dB | Leave at 0 dB for raw audio |
