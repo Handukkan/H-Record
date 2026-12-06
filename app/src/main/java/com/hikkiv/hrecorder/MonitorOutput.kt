@@ -44,8 +44,8 @@ class MonitorOutput(
         private const val RING_FLOATS = 1 shl 16                         // ~680 ms of stereo
         private const val RING_MASK = RING_FLOATS - 1
         private const val WRITE_FLOATS = 960                             // 10 ms per write
-        private const val PREBUFFER_FLOATS = RATE * CH * 60 / 1000       // 60 ms cushion
-        private const val MAX_LATENCY_FLOATS = RATE * CH * 200 / 1000    // trim above 200 ms
+        private const val PREBUFFER_FLOATS = RATE * CH * 120 / 1000       // 60 ms cushion
+        private const val MAX_LATENCY_FLOATS = RATE * CH * 400 / 1000    // trim above 200 ms
 
         private const val PROBE_HZ = 17500.0
         private const val PROBE_AMP = 0.06f
@@ -124,7 +124,7 @@ class MonitorOutput(
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(bufBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
                 .build()
             if (t.state != AudioTrack.STATE_INITIALIZED) {
                 t.release()
