@@ -30,12 +30,21 @@ class MainActivity : AppCompatActivity() {
     private var resIndex = 0
     private var fpsIndex = 0
     private var orientIndex = 0
+    private var encIndex = 0
+    private var codecIndex = 0
+    private var modeIndex = 0
 
     private lateinit var statusTitle: TextView
     private lateinit var statusDetail: TextView
     private lateinit var resolutionInput: MaterialAutoCompleteTextView
     private lateinit var fpsInput: MaterialAutoCompleteTextView
     private lateinit var orientationInput: MaterialAutoCompleteTextView
+    private lateinit var encoderInput: MaterialAutoCompleteTextView
+    private lateinit var codecInput: MaterialAutoCompleteTextView
+    private lateinit var modeInput: MaterialAutoCompleteTextView
+    private lateinit var keyframeInput: TextInputEditText
+    private lateinit var bframesSwitch: CompoundButton
+    private lateinit var encoderCustomBox: View
     private lateinit var customResBox: View
     private lateinit var customWidth: TextInputEditText
     private lateinit var customHeight: TextInputEditText
@@ -50,6 +59,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var monitorSwitch: CompoundButton
     private lateinit var monitorSlider: Slider
     private lateinit var monitorLabel: TextView
+    private lateinit var fragmentSwitch: CompoundButton
+    private lateinit var audioSwitch: CompoundButton
     private lateinit var controlsSwitch: CompoundButton
     private lateinit var startButton: MaterialButton
     private lateinit var stopButton: MaterialButton
@@ -71,6 +82,12 @@ class MainActivity : AppCompatActivity() {
         resolutionInput = findViewById(R.id.resolutionInput)
         fpsInput = findViewById(R.id.fpsInput)
         orientationInput = findViewById(R.id.orientationInput)
+        encoderInput = findViewById(R.id.encoderInput)
+        codecInput = findViewById(R.id.codecInput)
+        modeInput = findViewById(R.id.modeInput)
+        keyframeInput = findViewById(R.id.keyframeInput)
+        bframesSwitch = findViewById(R.id.bframesSwitch)
+        encoderCustomBox = findViewById(R.id.encoderCustomBox)
         customResBox = findViewById(R.id.customResBox)
         customWidth = findViewById(R.id.customWidth)
         customHeight = findViewById(R.id.customHeight)
@@ -85,6 +102,8 @@ class MainActivity : AppCompatActivity() {
         monitorSwitch = findViewById(R.id.monitorSwitch)
         monitorSlider = findViewById(R.id.monitorSlider)
         monitorLabel = findViewById(R.id.monitorLabel)
+        fragmentSwitch = findViewById(R.id.fragmentSwitch)
+        audioSwitch = findViewById(R.id.audioSwitch)
         controlsSwitch = findViewById(R.id.controlsSwitch)
         startButton = findViewById(R.id.startButton)
         stopButton = findViewById(R.id.stopButton)
@@ -92,6 +111,9 @@ class MainActivity : AppCompatActivity() {
         resolutionInput.setSimpleItems(Prefs.resLabels.toTypedArray())
         fpsInput.setSimpleItems(Prefs.fpsLabels.toTypedArray())
         orientationInput.setSimpleItems(Prefs.orientationLabels.toTypedArray())
+        encoderInput.setSimpleItems(Prefs.encLabels.toTypedArray())
+        codecInput.setSimpleItems(Prefs.codecLabels.toTypedArray())
+        modeInput.setSimpleItems(Prefs.modeLabels.toTypedArray())
         resolutionInput.setOnItemClickListener { _, _, p, _ ->
             resIndex = p
             updateCustomViews()
@@ -100,7 +122,13 @@ class MainActivity : AppCompatActivity() {
             fpsIndex = p
             updateCustomViews()
         }
+        encoderInput.setOnItemClickListener { _, _, p, _ ->
+            encIndex = p
+            updateCustomViews()
+        }
         orientationInput.setOnItemClickListener { _, _, p, _ -> orientIndex = p }
+        codecInput.setOnItemClickListener { _, _, p, _ -> codecIndex = p }
+        modeInput.setOnItemClickListener { _, _, p, _ -> modeIndex = p }
         bitrateSlider.addOnChangeListener { _, v, _ -> showBitrate(v) }
         gainSlider.addOnChangeListener { _, v, _ -> showGain(v) }
         monitorSlider.addOnChangeListener { _, v, _ -> showMonitor(v) }
@@ -111,11 +139,19 @@ class MainActivity : AppCompatActivity() {
         resIndex = prefs.getInt("resIndex", 0).coerceIn(0, Prefs.resLabels.size - 1)
         fpsIndex = prefs.getInt("fpsIndex", 0).coerceIn(0, Prefs.fpsLabels.size - 1)
         orientIndex = prefs.getInt("orientation", 0).coerceIn(0, Prefs.orientationLabels.size - 1)
-        val bitrate = prefs.getFloat("bitrateMbps", 16f).coerceIn(2f, 40f)
+        encIndex = prefs.getInt("encIndex", 0).coerceIn(0, Prefs.encLabels.size - 1)
+        codecIndex = prefs.getInt("codec", 0).coerceIn(0, Prefs.codecLabels.size - 1)
+        modeIndex = prefs.getInt("bmode", 0).coerceIn(0, Prefs.modeLabels.size - 1)
+        val bitrate = prefs.getFloat("bitrateMbps", 16f).coerceIn(Prefs.MIN_MBPS, 40f)
         val gain = prefs.getFloat("gainDb", 0f).coerceIn(-30f, 6f)
         resolutionInput.setText(Prefs.resLabels[resIndex], false)
         fpsInput.setText(Prefs.fpsLabels[fpsIndex], false)
         orientationInput.setText(Prefs.orientationLabels[orientIndex], false)
+        encoderInput.setText(Prefs.encLabels[encIndex], false)
+        codecInput.setText(Prefs.codecLabels[codecIndex], false)
+        modeInput.setText(Prefs.modeLabels[modeIndex], false)
+        keyframeInput.setText(prefs.getInt("keySec", 1).coerceIn(1, 30).toString())
+        bframesSwitch.isChecked = prefs.getBoolean("bframes", false)
         customWidth.setText(prefs.getInt("customW", Prefs.DEFAULT_CUSTOM_W).toString())
         customHeight.setText(prefs.getInt("customH", Prefs.DEFAULT_CUSTOM_H).toString())
         customFpsInput.setText(prefs.getInt("customFps", Prefs.DEFAULT_CUSTOM_FPS).toString())
@@ -125,6 +161,8 @@ class MainActivity : AppCompatActivity() {
         val monitorDb = prefs.getFloat("monitorDb", 0f).coerceIn(-30f, 0f)
         monitorSwitch.isChecked = prefs.getBoolean("monitor", true)
         monitorSlider.value = monitorDb
+        fragmentSwitch.isChecked = prefs.getBoolean("fragment", false)
+        audioSwitch.isChecked = prefs.getBoolean("audio", true)
         showBitrate(bitrate)
         showGain(gain)
         showMonitor(monitorDb)
@@ -168,7 +206,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showBitrate(v: Float) {
-        bitrateLabel.text = String.format(Locale.US, "Bitrate: %d Mbps (CBR)", v.toInt())
+        bitrateLabel.text = String.format(Locale.US, "Bitrate: %.1f Mbps", v)
     }
 
     private fun showGain(v: Float) {
@@ -179,11 +217,12 @@ class MainActivity : AppCompatActivity() {
         monitorLabel.text = String.format(Locale.US, "Monitor volume: %.0f dB", v)
     }
 
-    // ------------------------------------------------------- custom res / fps
+    // ------------------------------------------------- custom res / fps / encoder
 
     private fun updateCustomViews() {
         customResBox.visibility = if (resIndex == Prefs.RES_CUSTOM) View.VISIBLE else View.GONE
         customFpsLayout.visibility = if (fpsIndex == Prefs.FPS_CUSTOM) View.VISIBLE else View.GONE
+        encoderCustomBox.visibility = if (encIndex == Prefs.ENC_CUSTOM) View.VISIBLE else View.GONE
         updateResNote()
     }
 
@@ -209,23 +248,33 @@ class MainActivity : AppCompatActivity() {
         customFpsInput.text?.toString()?.trim()?.toIntOrNull() ?: Prefs.DEFAULT_CUSTOM_FPS
     )
 
+    private fun keySec(): Int =
+        (keyframeInput.text?.toString()?.trim()?.toIntOrNull() ?: 1).coerceIn(1, 30)
+
     // ----------------------------------------------------------------- config
 
     private fun readConfig(): RecorderConfig {
         val delay = (delayInput.text?.toString()?.trim()?.toIntOrNull() ?: 15).coerceIn(-2000, 2000)
         val customRes = resIndex == Prefs.RES_CUSTOM
         val customRate = fpsIndex == Prefs.FPS_CUSTOM
+        val enc = Prefs.resolveEnc(encIndex, codecIndex, modeIndex, keySec(), bframesSwitch.isChecked)
         return RecorderConfig(
             width = if (customRes) customW() else Prefs.resW[resIndex],
             height = if (customRes) customH() else Prefs.resH[resIndex],
             fps = if (customRate) customFps() else Prefs.fpsValues[fpsIndex],
-            bitrateKbps = bitrateSlider.value.toInt() * 1000,
+            bitrateKbps = (bitrateSlider.value * 1000f).toInt(),
             gainDb = gainSlider.value,
             delayMs = delay,
             outputDir = RecorderConfig.DEFAULT_OUTPUT_DIR,
             orientation = orientIndex,
             monitor = monitorSwitch.isChecked,
-            monitorDb = monitorSlider.value
+            monitorDb = monitorSlider.value,
+            codec = enc.codec,
+            bitrateMode = enc.mode,
+            keyframeSec = enc.keySec,
+            bframes = enc.bframes,
+            fragment = fragmentSwitch.isChecked,
+            audio = audioSwitch.isChecked
         )
     }
 
@@ -238,6 +287,13 @@ class MainActivity : AppCompatActivity() {
             .putInt("customH", customH())
             .putInt("customFps", customFps())
             .putInt("orientation", orientIndex)
+            .putInt("encIndex", encIndex)
+            .putInt("codec", codecIndex)
+            .putInt("bmode", modeIndex)
+            .putInt("keySec", keySec())
+            .putBoolean("bframes", bframesSwitch.isChecked)
+            .putBoolean("fragment", c.fragment)
+            .putBoolean("audio", c.audio)
             .putFloat("bitrateMbps", c.bitrateKbps / 1000f)
             .putFloat("gainDb", c.gainDb)
             .putInt("delayMs", c.delayMs)
@@ -253,6 +309,7 @@ class MainActivity : AppCompatActivity() {
         customWidth.setText(customW().toString())
         customHeight.setText(customH().toString())
         customFpsInput.setText(customFps().toString())
+        keyframeInput.setText(keySec().toString())
         val apkPath = applicationInfo.sourceDir
         busy = true
         startButton.isEnabled = false

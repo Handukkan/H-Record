@@ -78,7 +78,7 @@ class VideoEngine(
         log("display ${state.width}x${state.height} layerStack=${state.layerStack}, output ${w}x$h")
 
         val enc = try {
-            createEncoder(w, h)
+            createEncoderNew(w, h)
         } catch (e: Throwable) {
             return "Encoder setup failed: ${e.message}"
         }
@@ -136,6 +136,68 @@ class VideoEngine(
     }
 
     // ---------------------------------------------------------------- encoder
+
+    private fun createEncoderNew(w: Int, h: Int): MediaCodec {
+        val mime = if (config.codec == 1) "video/avc" else "video/hevc"
+        val mtkName = if (config.codec == 1) "OMX.MTK.VIDEO.ENCODER.AVC" else "OMX.MTK.VIDEO.ENCODER.HEVC"
+        val names = listOf<String?>(mtkName, null)
+        // The requested bitrate mode first; VBR falls back to CBR if the encoder refuses it.
+        val modes = if (config.bitrateMode == 1) listOf(1, 0) else listOf(0)
+        var lastError: Throwable? = null
+        for (name in names) {
+            for (mode in modes) {
+                for (full in listOf(true, false)) {
+                    var codec: MediaCodec? = null
+                    try {
+                        codec = if (name != null) MediaCodec.createByCodecName(name)
+                        else MediaCodec.createEncoderByType(mime)
+                        val wanted = if (mode == 1) MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+                        else MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+                        val caps = codec.codecInfo.getCapabilitiesForType(mime).encoderCapabilities
+                        if (caps != null && !caps.isBitrateModeSupported(wanted)) {
+                            throw RuntimeException("bitrate mode ${if (mode == 1) "VBR" else "CBR"} not supported")
+                        }
+                        codec.configure(buildFormatNew(w, h, mime, mode, full), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        log(
+                            "encoder: ${codec.name} $mime ${if (mode == 1) "VBR" else "CBR"} " +
+                                "keyframe=${config.keyframeSec}s bframes=${config.bframes} (full options=$full)"
+                        )
+                        return codec
+                    } catch (t: Throwable) {
+                        lastError = t
+                        log("encoder ${name ?: "default"} mode=$mode full=$full failed: ${t.message}")
+                        try {
+                            codec?.release()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
+        }
+        throw RuntimeException(lastError?.message ?: "no $mime encoder available")
+    }
+
+    private fun buildFormatNew(w: Int, h: Int, mime: String, mode: Int, full: Boolean): MediaFormat {
+        val f = MediaFormat.createVideoFormat(mime, w, h)
+        f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+        f.setInteger(MediaFormat.KEY_BIT_RATE, config.bitrateKbps * 1000)
+        f.setInteger(MediaFormat.KEY_FRAME_RATE, config.fps)
+        f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, config.keyframeSec.coerceAtLeast(1))
+        f.setInteger(
+            MediaFormat.KEY_BITRATE_MODE,
+            if (mode == 1) MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+            else MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+        )
+        if (full) {
+            f.setInteger(MediaFormat.KEY_MAX_B_FRAMES, if (config.bframes) 2 else 0)
+            f.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            f.setInteger(MediaFormat.KEY_OPERATING_RATE, config.fps)
+            if (config.codec == 1) {
+                f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+            }
+        }
+        return f
+    }
 
     private fun createEncoder(w: Int, h: Int): MediaCodec {
         val names = listOf<String?>("OMX.MTK.VIDEO.ENCODER.HEVC", null)

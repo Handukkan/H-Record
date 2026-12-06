@@ -97,10 +97,16 @@ object RecorderDaemon {
             // Audio is opened first so the muxer knows how many tracks to expect.
             val aud = AudioEngine(config) { msg -> log(msg) }
             audio = aud
-            val audioError = aud.open()
+            val audioError = if (config.audio) aud.open() else "audio recording is switched off"
             if (audioError != null) log("audio unavailable, video only: $audioError")
 
-            val muxSink = MuxerSink(outPath, if (audioError == null) 2 else 1)
+            if (config.fragment && config.bframes) {
+                log("fragment aborted: B-frames are on (fragments need in-order timestamps), writing a normal MP4")
+            }
+            val muxSink = MuxerSink(
+                outPath, if (audioError == null) 2 else 1,
+                config.fragment && !config.bframes
+            ) { msg -> log(msg) }
             sink = muxSink
             val video = VideoEngine(config, muxSink) { msg -> log(msg) }
             engine = video
@@ -154,10 +160,11 @@ object RecorderDaemon {
                     statusFile.writeText(
                         String.format(
                             Locale.US,
-                            "Recording %02d:%02d\n%dx%d HEVC CBR %.0f Mbps\nloop %.1f fps | slipped %d | encoded %d\n%s",
+                            "Recording %02d:%02d\n%dx%d %s %s %.1f Mbps%s\nloop %.1f fps | slipped %d | encoded %d\n%s",
                             seconds / 60, seconds % 60,
                             video.outWidth, video.outHeight,
-                            config.bitrateKbps / 1000f,
+                            config.codecName(), config.modeName(), config.bitrateKbps / 1000f,
+                            if (muxSink.fragmented) " | crash-safe" else "",
                             fpsNow, video.framesSlipped.get(), video.framesEncoded.get(),
                             audioLine
                         )

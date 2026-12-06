@@ -12,7 +12,13 @@ data class RecorderConfig(
     val outputDir: String,
     val orientation: Int = 0,
     val monitor: Boolean = true,
-    val monitorDb: Float = 0f
+    val monitorDb: Float = 0f,
+    val codec: Int = 0,
+    val bitrateMode: Int = 0,
+    val keyframeSec: Int = 1,
+    val bframes: Boolean = false,
+    val fragment: Boolean = false,
+    val audio: Boolean = true
 ) {
     fun toArgs(): List<String> = listOf(
         width.toString(),
@@ -24,19 +30,33 @@ data class RecorderConfig(
         outputDir,
         orientation.toString(),
         if (monitor) "1" else "0",
-        monitorDb.toString()
+        monitorDb.toString(),
+        codec.toString(),
+        bitrateMode.toString(),
+        keyframeSec.toString(),
+        if (bframes) "1" else "0",
+        if (fragment) "1" else "0",
+        if (audio) "1" else "0"
     )
+
+    fun codecName(): String = if (codec == 1) "H.264" else "HEVC"
+
+    fun modeName(): String = if (bitrateMode == 1) "VBR" else "CBR"
 
     fun describe(): String = String.format(
         Locale.US,
-        "%dx%d @ %dfps | %.1f Mbps | gain %.1f dB | delay %+d ms | rotation %s | monitor %s",
-        width, height, fps, bitrateKbps / 1000f, gainDb, delayMs,
+        "%dx%d @ %dfps | %s %s %.1f Mbps | key %ds%s | gain %.1f dB | delay %+d ms | rotation %s | monitor %s | audio %s | crash-safe %s",
+        width, height, fps, codecName(), modeName(), bitrateKbps / 1000f, keyframeSec,
+        if (bframes) " +B" else "",
+        gainDb, delayMs,
         when (orientation) {
             1 -> "portrait"
             2 -> "landscape"
             else -> "auto"
         },
-        if (monitor) String.format(Locale.US, "on (%.1f dB)", monitorDb) else "off"
+        if (monitor) String.format(Locale.US, "on (%.1f dB)", monitorDb) else "off",
+        if (audio) "on" else "off",
+        if (fragment) "requested" else "off"
     )
 
     companion object {
@@ -67,7 +87,13 @@ data class RecorderConfig(
                 outputDir = a[6],
                 orientation = a.getOrNull(7)?.toIntOrNull() ?: 0,
                 monitor = a.getOrNull(8) != "0",
-                monitorDb = a.getOrNull(9)?.toFloatOrNull() ?: DEFAULT.monitorDb
+                monitorDb = a.getOrNull(9)?.toFloatOrNull() ?: DEFAULT.monitorDb,
+                codec = (a.getOrNull(10)?.toIntOrNull() ?: 0).coerceIn(0, 1),
+                bitrateMode = (a.getOrNull(11)?.toIntOrNull() ?: 0).coerceIn(0, 1),
+                keyframeSec = (a.getOrNull(12)?.toIntOrNull() ?: 1).coerceIn(1, 30),
+                bframes = a.getOrNull(13) == "1",
+                fragment = a.getOrNull(14) == "1",
+                audio = a.getOrNull(15) != "0"
             )
         }
     }
