@@ -94,7 +94,7 @@
                         android:inputType="none" />
                 </com.google.android.material.textfield.TextInputLayout>
 
-            	<LinearLayout
+                <LinearLayout
                     android:id="@+id/customResBox"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -197,6 +197,80 @@
                         android:inputType="none" />
                 </com.google.android.material.textfield.TextInputLayout>
 
+                <com.google.android.material.textfield.TextInputLayout
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:hint="Encoder profile">
+
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                        android:id="@+id/encoderInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="none" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <LinearLayout
+                    android:id="@+id/encoderCustomBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:hint="Codec">
+
+                        <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                            android:id="@+id/codecInput"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="none" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:hint="Bitrate mode">
+
+                        <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                            android:id="@+id/modeInput"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="none" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:hint="Keyframe interval"
+                        app:helperText="1 to 30. Longer means smaller files"
+                        app:suffixText="s">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/keyframeInput"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="number"
+                            android:maxLength="2" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/bframesSwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="B-frames (smaller, but turns crash-safe off)" />
+                </LinearLayout>
+
                 <TextView
                     android:id="@+id/bitrateLabel"
                     android:layout_width="wrap_content"
@@ -211,9 +285,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:value="16"
-                    android:valueFrom="2"
+                    android:valueFrom="0.5"
                     android:valueTo="40"
-                    android:stepSize="1" />
+                    android:stepSize="0.5" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -250,7 +324,7 @@
                     android:id="@+id/gainSlider"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:value="-6"
+                    android:value="0"
                     android:valueFrom="-30"
                     android:valueTo="6"
                     android:stepSize="0.5" />
@@ -314,6 +388,21 @@
             android:layout_marginBottom="16dp"
             android:checked="true"
             android:text="Notification controls (Record / Stop)" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/fragmentSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Crash-safe recording (fragmented MP4)" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/audioSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:checked="true"
+            android:text="Record internal audio" />
 
         <!-- Controls -->
         <LinearLayout
