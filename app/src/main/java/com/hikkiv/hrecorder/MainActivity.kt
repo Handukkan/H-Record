@@ -6,9 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.widget.CompoundButton
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -34,6 +36,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var resolutionInput: MaterialAutoCompleteTextView
     private lateinit var fpsInput: MaterialAutoCompleteTextView
     private lateinit var orientationInput: MaterialAutoCompleteTextView
+    private lateinit var customResBox: View
+    private lateinit var customWidth: TextInputEditText
+    private lateinit var customHeight: TextInputEditText
+    private lateinit var customResNote: TextView
+    private lateinit var customFpsLayout: View
+    private lateinit var customFpsInput: TextInputEditText
     private lateinit var bitrateSlider: Slider
     private lateinit var bitrateLabel: TextView
     private lateinit var gainSlider: Slider
@@ -63,6 +71,12 @@ class MainActivity : AppCompatActivity() {
         resolutionInput = findViewById(R.id.resolutionInput)
         fpsInput = findViewById(R.id.fpsInput)
         orientationInput = findViewById(R.id.orientationInput)
+        customResBox = findViewById(R.id.customResBox)
+        customWidth = findViewById(R.id.customWidth)
+        customHeight = findViewById(R.id.customHeight)
+        customResNote = findViewById(R.id.customResNote)
+        customFpsLayout = findViewById(R.id.customFpsLayout)
+        customFpsInput = findViewById(R.id.customFpsInput)
         bitrateSlider = findViewById(R.id.bitrateSlider)
         bitrateLabel = findViewById(R.id.bitrateLabel)
         gainSlider = findViewById(R.id.gainSlider)
@@ -76,24 +90,35 @@ class MainActivity : AppCompatActivity() {
         stopButton = findViewById(R.id.stopButton)
 
         resolutionInput.setSimpleItems(Prefs.resLabels.toTypedArray())
-        fpsInput.setSimpleItems(Prefs.fpsOptions.map { "$it fps" }.toTypedArray())
+        fpsInput.setSimpleItems(Prefs.fpsLabels.toTypedArray())
         orientationInput.setSimpleItems(Prefs.orientationLabels.toTypedArray())
-        resolutionInput.setOnItemClickListener { _, _, p, _ -> resIndex = p }
-        fpsInput.setOnItemClickListener { _, _, p, _ -> fpsIndex = p }
+        resolutionInput.setOnItemClickListener { _, _, p, _ ->
+            resIndex = p
+            updateCustomViews()
+        }
+        fpsInput.setOnItemClickListener { _, _, p, _ ->
+            fpsIndex = p
+            updateCustomViews()
+        }
         orientationInput.setOnItemClickListener { _, _, p, _ -> orientIndex = p }
         bitrateSlider.addOnChangeListener { _, v, _ -> showBitrate(v) }
         gainSlider.addOnChangeListener { _, v, _ -> showGain(v) }
         monitorSlider.addOnChangeListener { _, v, _ -> showMonitor(v) }
+        customWidth.doAfterTextChanged { updateResNote() }
+        customHeight.doAfterTextChanged { updateResNote() }
 
         val prefs = Prefs.of(this)
         resIndex = prefs.getInt("resIndex", 0).coerceIn(0, Prefs.resLabels.size - 1)
-        fpsIndex = prefs.getInt("fpsIndex", 0).coerceIn(0, Prefs.fpsOptions.size - 1)
+        fpsIndex = prefs.getInt("fpsIndex", 0).coerceIn(0, Prefs.fpsLabels.size - 1)
         orientIndex = prefs.getInt("orientation", 0).coerceIn(0, Prefs.orientationLabels.size - 1)
         val bitrate = prefs.getFloat("bitrateMbps", 16f).coerceIn(2f, 40f)
         val gain = prefs.getFloat("gainDb", 0f).coerceIn(-30f, 6f)
         resolutionInput.setText(Prefs.resLabels[resIndex], false)
-        fpsInput.setText("${Prefs.fpsOptions[fpsIndex]} fps", false)
+        fpsInput.setText(Prefs.fpsLabels[fpsIndex], false)
         orientationInput.setText(Prefs.orientationLabels[orientIndex], false)
+        customWidth.setText(prefs.getInt("customW", Prefs.DEFAULT_CUSTOM_W).toString())
+        customHeight.setText(prefs.getInt("customH", Prefs.DEFAULT_CUSTOM_H).toString())
+        customFpsInput.setText(prefs.getInt("customFps", Prefs.DEFAULT_CUSTOM_FPS).toString())
         bitrateSlider.value = bitrate
         gainSlider.value = gain
         delayInput.setText(prefs.getInt("delayMs", 15).toString())
@@ -103,6 +128,7 @@ class MainActivity : AppCompatActivity() {
         showBitrate(bitrate)
         showGain(gain)
         showMonitor(monitorDb)
+        updateCustomViews()
 
         controlsSwitch.isChecked = prefs.getBoolean("controls", true)
         controlsSwitch.setOnCheckedChangeListener { _, on ->
@@ -153,12 +179,46 @@ class MainActivity : AppCompatActivity() {
         monitorLabel.text = String.format(Locale.US, "Monitor volume: %.0f dB", v)
     }
 
+    // ------------------------------------------------------- custom res / fps
+
+    private fun updateCustomViews() {
+        customResBox.visibility = if (resIndex == Prefs.RES_CUSTOM) View.VISIBLE else View.GONE
+        customFpsLayout.visibility = if (fpsIndex == Prefs.FPS_CUSTOM) View.VISIBLE else View.GONE
+        updateResNote()
+    }
+
+    private fun updateResNote() {
+        val w = customWidth.text?.toString()?.trim()?.toIntOrNull()
+        val h = customHeight.text?.toString()?.trim()?.toIntOrNull()
+        customResNote.text = if (w == null || h == null) {
+            "Enter width and height"
+        } else {
+            "Records ${Prefs.alignSize(w)} x ${Prefs.alignSize(h)} (rounded to a multiple of 16, long side follows Rotation)"
+        }
+    }
+
+    private fun customW(): Int = Prefs.alignSize(
+        customWidth.text?.toString()?.trim()?.toIntOrNull() ?: Prefs.DEFAULT_CUSTOM_W
+    )
+
+    private fun customH(): Int = Prefs.alignSize(
+        customHeight.text?.toString()?.trim()?.toIntOrNull() ?: Prefs.DEFAULT_CUSTOM_H
+    )
+
+    private fun customFps(): Int = Prefs.clampFps(
+        customFpsInput.text?.toString()?.trim()?.toIntOrNull() ?: Prefs.DEFAULT_CUSTOM_FPS
+    )
+
+    // ----------------------------------------------------------------- config
+
     private fun readConfig(): RecorderConfig {
         val delay = (delayInput.text?.toString()?.trim()?.toIntOrNull() ?: 15).coerceIn(-2000, 2000)
+        val customRes = resIndex == Prefs.RES_CUSTOM
+        val customRate = fpsIndex == Prefs.FPS_CUSTOM
         return RecorderConfig(
-            width = Prefs.resW[resIndex],
-            height = Prefs.resH[resIndex],
-            fps = Prefs.fpsOptions[fpsIndex],
+            width = if (customRes) customW() else Prefs.resW[resIndex],
+            height = if (customRes) customH() else Prefs.resH[resIndex],
+            fps = if (customRate) customFps() else Prefs.fpsValues[fpsIndex],
             bitrateKbps = bitrateSlider.value.toInt() * 1000,
             gainDb = gainSlider.value,
             delayMs = delay,
@@ -174,6 +234,9 @@ class MainActivity : AppCompatActivity() {
         Prefs.of(this).edit()
             .putInt("resIndex", resIndex)
             .putInt("fpsIndex", fpsIndex)
+            .putInt("customW", customW())
+            .putInt("customH", customH())
+            .putInt("customFps", customFps())
             .putInt("orientation", orientIndex)
             .putFloat("bitrateMbps", c.bitrateKbps / 1000f)
             .putFloat("gainDb", c.gainDb)
@@ -187,6 +250,9 @@ class MainActivity : AppCompatActivity() {
         val config = readConfig()
         persist(config)
         delayInput.setText(config.delayMs.toString())
+        customWidth.setText(customW().toString())
+        customHeight.setText(customH().toString())
+        customFpsInput.setText(customFps().toString())
         val apkPath = applicationInfo.sourceDir
         busy = true
         startButton.isEnabled = false
