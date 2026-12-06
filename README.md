@@ -1,10 +1,12 @@
+<p align="center">
+  <img src="logo/file_00000000f04882119564c0468d94a3b7.png" width="160" alt="H-Record logo">
+</p>
+
 <div align="center">
 
 # H-Record
 
 **Root screen recorder with raw internal audio and constant-frame-rate video.**
-
-No audio boost. No variable bitrate. No variable frame rate. Just a clean capture of what your phone actually outputs.
 
 ![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
 ![Root](https://img.shields.io/badge/requires-root-red)
