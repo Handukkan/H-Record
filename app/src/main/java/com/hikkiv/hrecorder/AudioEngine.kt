@@ -9,6 +9,8 @@ import android.media.MediaFormat
 import android.os.Process
 import java.nio.ByteOrder
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
@@ -16,9 +18,12 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /**
- * Root submix capture -> optional gain -> AAC-LC 256 kbps -> MuxerSink.
- * PTS = originUs + totalFrames * 1e6 / sampleRate, where originUs is the first captured
- * sample's time on the video clock plus the user delay offset.
+ * Root submix capture -> queue -> optional gain -> AAC-LC 256 kbps -> MuxerSink.
+ *
+ * Two threads: the reader does nothing but AudioRecord.read (so the submix pipe is always
+ * drained at real-time speed), the encoder thread does gain, metering and AAC.
+ * PTS = originUs + totalFrames * 1e6 / sampleRate. If the encoder ever falls behind far enough
+ * to overflow the queue, the lost span is replaced by silence so audio stays in sync.
  */
 class AudioEngine(
     private val config: RecorderConfig,
@@ -31,20 +36,36 @@ class AudioEngine(
         const val BITRATE = 256_000
         private const val SOURCE_REMOTE_SUBMIX = 8
         private const val CHUNK_FRAMES = 1024
+        private const val QUEUE_CHUNKS = 512
     }
+
+    private class Chunk(
+        val data: FloatArray,
+        val n: Int,
+        val gapFrames: Int,
+        val firstFrameNs: Long
+    )
 
     private var record: AudioRecord? = null
     private var encoder: MediaCodec? = null
     private var useFloat = true
-    private var thread: Thread? = null
+    private var readThread: Thread? = null
+    private var encodeThread: Thread? = null
     private var sink: MuxerSink? = null
     private var stopped = false
     private var monitor: MonitorOutput? = null
 
+    private val free = ArrayBlockingQueue<FloatArray>(QUEUE_CHUNKS)
+    private val filled = ArrayBlockingQueue<Chunk>(QUEUE_CHUNKS)
+
     @Volatile private var running = false
+    @Volatile private var readerDone = false
     @Volatile private var audioTrack = -1
     @Volatile private var framesQueued = 0L
     @Volatile private var clipped = 0L
+    @Volatile private var droppedFrames = 0L
+    @Volatile private var maxIntervalMs = 0L
+    @Volatile private var originMethod = "estimate"
 
     private val linearGain = 10.0.pow(config.gainDb / 20.0).toFloat()
     private val offsetUs = config.delayMs * 1000L
@@ -64,7 +85,8 @@ class AudioEngine(
                 val bytes = if (float) 4 else 2
                 val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO, enc)
                 if (minBuf <= 0) throw RuntimeException("getMinBufferSize=$minBuf")
-                val bufSize = max(minBuf * 4, CHUNK_FRAMES * CHANNELS * bytes * 8)
+                // About 0.5 s of audio, so short scheduling hiccups never overflow the submix pipe.
+                val bufSize = max(minBuf * 8, SAMPLE_RATE / 2 * CHANNELS * bytes)
                 val rec = AudioRecord.Builder()
                     .setAudioSource(SOURCE_REMOTE_SUBMIX)
                     .setAudioFormat(
@@ -132,8 +154,13 @@ class AudioEngine(
         if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
             return "AudioRecord refused to start (recordingState=${rec.recordingState})"
         }
+        free.clear()
+        filled.clear()
+        for (i in 0 until QUEUE_CHUNKS) free.offer(FloatArray(CHUNK_FRAMES * CHANNELS))
         running = true
-        thread = Thread({ loop(rec, enc, videoStartNs) }, "hrec-audio").also { it.start() }
+        readerDone = false
+        encodeThread = Thread({ encodeLoop(enc, videoStartNs) }, "hrec-aenc").also { it.start() }
+        readThread = Thread({ readLoop(rec) }, "hrec-aread").also { it.start() }
         return null
     }
 
@@ -143,13 +170,19 @@ class AudioEngine(
         if (stopped) return
         stopped = true
         running = false
-        try { thread?.join(4000) } catch (_: InterruptedException) {}
+        try { readThread?.join(1500) } catch (_: InterruptedException) {}
+        if (readThread?.isAlive == true) {
+            // A blocked read is released by stopping the record.
+            try { record?.stop() } catch (_: Throwable) {}
+            try { readThread?.join(2500) } catch (_: InterruptedException) {}
+        }
+        try { encodeThread?.join(6000) } catch (_: InterruptedException) {}
         try { monitor?.close() } catch (_: Throwable) {}
         try { record?.stop() } catch (_: Throwable) {}
         try { record?.release() } catch (_: Throwable) {}
         try { encoder?.stop() } catch (_: Throwable) {}
         try { encoder?.release() } catch (_: Throwable) {}
-        log("audio stopped: frames=$framesQueued clipped=$clipped")
+        log("audio stopped: frames=$framesQueued clipped=$clipped dropped=${droppedFrames * 1000L / SAMPLE_RATE} ms")
     }
 
     fun statusLine(): String {
@@ -158,53 +191,142 @@ class AudioEngine(
             p = peak
             peak = 0f
         }
+        val readMax = maxIntervalMs
+        maxIntervalMs = 0L
         val db = if (p <= 0f) "silent" else String.format(Locale.US, "%.1f dBFS", 20.0 * log10(p.toDouble()))
         return String.format(
-            Locale.US, "audio AAC %d kbps | peak %s | clipped %d%s\n%s",
+            Locale.US,
+            "audio AAC %d kbps | peak %s | clipped %d%s\nread max %d ms | queue %d | dropped %d ms\n%s",
             BITRATE / 1000, db, clipped, if (audioTrack >= 0) "" else " | waiting",
+            readMax, filled.size, droppedFrames * 1000L / SAMPLE_RATE,
             monitor?.status() ?: "monitor off"
         )
     }
 
-    // ------------------------------------------------------------------ loop
+    // ---------------------------------------------------------------- reader
 
-    private fun loop(rec: AudioRecord, enc: MediaCodec, videoStartNs: () -> Long) {
+    /** Only reads and hands off. Never encodes, never waits on the encoder. */
+    private fun readLoop(rec: AudioRecord) {
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         } catch (_: Throwable) {
         }
-        val floats = FloatArray(CHUNK_FRAMES * CHANNELS)
+        val scratch = FloatArray(CHUNK_FRAMES * CHANNELS)
         val shorts = ShortArray(CHUNK_FRAMES * CHANNELS)
-        val pcm = ShortArray(CHUNK_FRAMES * CHANNELS)
-        val info = MediaCodec.BufferInfo()
         var first = true
-        var skipFrames = 0L
+        var pendingGap = 0
+        var lastNs = 0L
 
         try {
             while (running) {
+                val pooled = free.poll()
+                val target = pooled ?: scratch
                 val n = if (useFloat) {
-                    rec.read(floats, 0, floats.size, AudioRecord.READ_BLOCKING)
+                    rec.read(target, 0, target.size, AudioRecord.READ_BLOCKING)
                 } else {
-                    rec.read(shorts, 0, shorts.size, AudioRecord.READ_BLOCKING)
+                    val r = rec.read(shorts, 0, shorts.size, AudioRecord.READ_BLOCKING)
+                    if (r > 0) for (i in 0 until r) target[i] = shorts[i] / 32768f
+                    r
                 }
+                val nowNs = System.nanoTime()
                 if (n < 0) {
                     log("audio: read error $n")
+                    if (pooled != null) free.offer(pooled)
                     break
                 }
-                if (n == 0) continue
-                if (!useFloat) {
-                    for (i in 0 until n) floats[i] = shorts[i] / 32768f
+                if (n == 0) {
+                    if (pooled != null) free.offer(pooled)
+                    continue
                 }
+                if (lastNs != 0L) {
+                    val ms = (nowNs - lastNs) / 1_000_000L
+                    if (ms > maxIntervalMs) maxIntervalMs = ms
+                }
+                lastNs = nowNs
 
                 // Live monitor gets the raw samples (before the recording gain). feed() never blocks.
-                monitor?.feed(floats, n)
+                monitor?.feed(target, n)
 
+                var firstNs = 0L
                 if (first) {
                     first = false
-                    skipFrames = computeOrigin(rec, n / CHANNELS, videoStartNs)
+                    firstNs = estimateFirstFrameNs(rec, n / CHANNELS, nowNs)
                 }
 
-                // gain, metering, float -> 16-bit
+                val frames = n / CHANNELS
+                if (pooled == null) {
+                    pendingGap += frames
+                    droppedFrames += frames
+                    continue
+                }
+                if (filled.offer(Chunk(pooled, n, pendingGap, firstNs))) {
+                    pendingGap = 0
+                } else {
+                    free.offer(pooled)
+                    pendingGap += frames
+                    droppedFrames += frames
+                }
+            }
+        } catch (t: Throwable) {
+            log("audio read loop error: " + t.stackTraceToString())
+        } finally {
+            readerDone = true
+        }
+    }
+
+    /** Capture time of the first sample on the System.nanoTime clock. */
+    private fun estimateFirstFrameNs(rec: AudioRecord, framesRead: Int, nowNs: Long): Long {
+        var firstFrameNs = nowNs - framesRead * 1_000_000_000L / SAMPLE_RATE
+        originMethod = "estimate"
+        try {
+            val ts = AudioTimestamp()
+            if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+                val fromTs = ts.nanoTime - ts.framePosition * 1_000_000_000L / SAMPLE_RATE
+                log("audio: timestamp-derived start vs estimate differ by ${(fromTs - firstFrameNs) / 1_000_000} ms")
+                if (abs(fromTs - firstFrameNs) < 500_000_000L) {
+                    firstFrameNs = fromTs
+                    originMethod = "timestamp"
+                } else {
+                    log("audio: timestamp rejected (off by ${(fromTs - firstFrameNs) / 1_000_000} ms)")
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return firstFrameNs
+    }
+
+    // --------------------------------------------------------------- encoder
+
+    private fun encodeLoop(enc: MediaCodec, videoStartNs: () -> Long) {
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        } catch (_: Throwable) {
+        }
+        val pcm = ShortArray(CHUNK_FRAMES * CHANNELS)
+        val silence = ShortArray(CHUNK_FRAMES * CHANNELS)
+        val info = MediaCodec.BufferInfo()
+        var originSet = false
+        var skipFrames = 0L
+
+        try {
+            while (true) {
+                val c = filled.poll(50, TimeUnit.MILLISECONDS)
+                if (c == null) {
+                    if (readerDone && filled.isEmpty()) break
+                    continue
+                }
+
+                if (!originSet) {
+                    originSet = true
+                    skipFrames = computeOrigin(c.firstFrameNs, videoStartNs)
+                }
+                if (c.gapFrames > 0) {
+                    log("audio: overrun, inserting ${c.gapFrames * 1000L / SAMPLE_RATE} ms of silence")
+                    queueSilence(enc, silence, c.gapFrames, info)
+                }
+
+                val n = c.n
+                val floats = c.data
                 var chunkPeak = 0f
                 var clip = 0L
                 for (i in 0 until n) {
@@ -227,6 +349,7 @@ class AudioEngine(
                     startSample = (s * CHANNELS).toInt()
                 }
                 if (startSample < n) queuePcm(enc, pcm, startSample, n, info)
+                free.offer(floats)
             }
 
             // finish: end-of-stream and flush
@@ -247,7 +370,7 @@ class AudioEngine(
                 }
             }
         } catch (t: Throwable) {
-            log("audio loop error: " + t.stackTraceToString())
+            log("audio encode loop error: " + t.stackTraceToString())
         } finally {
             if (audioTrack < 0) {
                 log("audio: no track was produced, file will be video-only")
@@ -257,24 +380,8 @@ class AudioEngine(
     }
 
     /** Sets originUs from the first captured sample time. Returns frames to skip (if origin < 0). */
-    private fun computeOrigin(rec: AudioRecord, framesRead: Int, videoStartNs: () -> Long): Long {
-        val nowNs = System.nanoTime()
-        var firstFrameNs = nowNs - framesRead * 1_000_000_000L / SAMPLE_RATE
-        var method = "estimate"
-        try {
-            val ts = AudioTimestamp()
-            if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
-                val fromTs = ts.nanoTime - ts.framePosition * 1_000_000_000L / SAMPLE_RATE
-                log("audio: timestamp-derived start vs estimate differ by ${(fromTs - firstFrameNs) / 1_000_000} ms")
-                if (abs(fromTs - firstFrameNs) < 500_000_000L) {
-                    firstFrameNs = fromTs
-                    method = "timestamp"
-                } else {
-                    log("audio: timestamp rejected (off by ${(fromTs - firstFrameNs) / 1_000_000} ms)")
-                }
-            }
-        } catch (_: Throwable) {
-        }
+    private fun computeOrigin(firstFrameNsIn: Long, videoStartNs: () -> Long): Long {
+        val firstFrameNs = if (firstFrameNsIn != 0L) firstFrameNsIn else System.nanoTime()
         var vs = videoStartNs()
         var tries = 0
         while (vs == 0L && tries < 100) {
@@ -291,8 +398,17 @@ class AudioEngine(
             origin += skip * 1_000_000L / SAMPLE_RATE
         }
         originUs = origin
-        log("audio: origin=${origin} us via $method (first sample ${(firstFrameNs - vs) / 1_000_000} ms after video start, offset ${config.delayMs} ms, skipped $skip frames)")
+        log("audio: origin=$origin us via $originMethod (first sample ${(firstFrameNs - vs) / 1_000_000} ms after video start, offset ${config.delayMs} ms, skipped $skip frames)")
         return skip
+    }
+
+    private fun queueSilence(enc: MediaCodec, silence: ShortArray, frames: Int, info: MediaCodec.BufferInfo) {
+        var left = frames
+        while (left > 0) {
+            val f = min(left, CHUNK_FRAMES)
+            queuePcm(enc, silence, 0, f * CHANNELS, info)
+            left -= f
+        }
     }
 
     private fun queuePcm(enc: MediaCodec, pcm: ShortArray, startSample: Int, endSample: Int, info: MediaCodec.BufferInfo) {
